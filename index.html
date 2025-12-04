@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Arqueo de Caja Chica</title>
+
+    <!-- Tailwind -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'sans-serif'] },
+                    colors: { primary: '#4f46e5', secondary: '#f97316' }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body { font-family: Inter, sans-serif; background:#f3f4f6; }
+        .input-text { border:1px solid #d1d5db; padding:8px; border-radius:6px; width:100%; box-sizing:border-box; }
+        input[type=number]::-webkit-inner-spin-button,
+        input[type=number]::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+        input[type=number] { -moz-appearance:textfield; }
+
+        /* Modal */
+        .welcome-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.45); display:flex; align-items:center; justify-content:center; z-index:60; }
+        .welcome-card { background:#fff; padding:20px; border-radius:10px; width:95%; max-width:520px; box-shadow:0 10px 30px rgba(0,0,0,0.2); }
+
+        /* Print helpers */
+        .no-print { display:block; }
+        .print-only { display:none; }
+
+        /* Cuando se imprima: ocultar todo excepto #printArea (más fiable) */
+        @media print {
+            /* ocultar todo */
+            body * {
+                visibility: hidden !important;
+            }
+            /* mostrar solo el área de impresión y sus hijos */
+            #printArea, #printArea * {
+                visibility: visible !important;
+            }
+            /* posicionar el area de impresión al inicio de la página */
+            #printArea {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+                background: white;
+            }
+
+            /* ajustes estéticos para impresión */
+            body { background:white !important; }
+            .shadow-2xl, .shadow-sm, .shadow-inner { box-shadow:none !important; }
+            .rounded-xl, .rounded-lg { border-radius:0.25rem !important; }
+            * { color-adjust: exact; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .page-break { page-break-after: always; }
+        }
+
+        /* print area styling */
+        #printArea .page { padding:12px 18px; font-size:12px; color:#111; }
+        #printArea h1 { margin-bottom:6px; font-size:18px; text-align:center; }
+        #printArea table { width:100%; border-collapse:collapse; margin-bottom:8px; }
+        #printArea th, #printArea td { padding:4px 0; }
+    </style>
+</head>
+<body class="p-4 sm:p-8">
+
+    <!-- MODAL INICIAL: introducir monto del fondo (sin valor por defecto) -->
+    <div id="welcomeScreen" class="welcome-overlay no-print">
+        <div class="welcome-card">
+            <h2 class="text-2xl font-bold text-primary mb-3">Configurar Arqueo</h2>
+            <p class="text-gray-600 mb-4">Introduce el monto fijo asignado para este arqueo.</p>
+
+            <div class="mb-4">
+                <label class="block text-sm text-gray-700 mb-1">Fondo fijo asignado (DOP)</label>
+                <input id="welcomeFondoInput" type="number" min="0" step="0.01" placeholder="Ej. 10000" class="input-text" />
+            </div>
+
+            <div class="flex justify-end gap-3">
+                <button onclick="startApp(false)" class="px-4 py-2 rounded-lg bg-gray-200 hover:bg-gray-300">Cancelar</button>
+                <button onclick="startApp(true)" class="px-4 py-2 rounded-lg bg-secondary text-white hover:bg-orange-600">Siguiente</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- CONTENIDO PRINCIPAL (se muestra tras cerrar modal) -->
+    <div id="appContent" class="max-w-4xl mx-auto bg-white shadow-2xl rounded-xl p-6 md:p-10" style="display:none;">
+        <header class="mb-4 border-b pb-4">
+            <h1 class="text-3xl font-extrabold text-primary text-center">ARQUEO DE CAJA CHICA</h1>
+            <p class="text-center text-gray-600 mt-1">Verificación de efectivo y comprobantes.</p>
+
+            <div class="mt-4 p-3 bg-indigo-50 rounded-lg text-center grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+                <div class="text-left">
+                    <p class="text-sm text-gray-600 mb-1">Fondo fijo asignado</p>
+                    <p id="fondoFijo" class="text-2xl font-bold text-gray-800">-</p>
+                </div>
+                <div class="text-right">
+                    <p class="text-sm text-gray-600 mb-1">Fecha</p>
+                    <p id="fechaActual" class="text-base text-gray-700">-</p>
+                </div>
+            </div>
+        </header>
+
+        <!-- Botones (no se imprimen) -->
+        <div class="mb-6 flex flex-wrap gap-3 no-print">
+            <button onclick="agregarComprobante()" class="px-4 py-2 rounded-lg bg-secondary text-white font-semibold hover:bg-orange-600">+ Agregar comprobante</button>
+            <button onclick="prepararImpresion()" class="px-4 py-2 rounded-lg bg-green-600 text-white font-semibold hover:bg-green-700">Imprimir Arqueo</button>
+        </div>
+
+        <main class="space-y-8">
+            <!-- I. Conteo de Efectivo -->
+            <section class="border-2 border-gray-100 p-4 rounded-lg bg-white shadow-sm">
+                <h2 class="text-xl font-bold text-gray-700 mb-4 border-b pb-2">I. CONTEO DE EFECTIVO FÍSICO (A)</h2>
+                <div id="efectivo-list" class="space-y-3">
+                    <!-- Filas creadas por JS (cantidades vacías por defecto) -->
+                </div>
+
+                <div class="mt-4 pt-3 border-t border-dashed">
+                    <div class="flex justify-between items-center font-bold text-lg text-gray-800">
+                        <span>TOTAL EFECTIVO (A):</span>
+                        <span id="totalEfectivo" class="text-2xl text-green-600">$0.00</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- II. Comprobantes -->
+            <section class="border-2 border-gray-100 p-4 rounded-lg bg-white shadow-sm">
+                <h2 class="text-xl font-bold text-gray-700 mb-4 border-b pb-2">II. COMPROBANTES DE GASTOS (B)</h2>
+                <div id="comprobantes-list" class="space-y-3">
+                    <!-- Inicialmente vacío (sin "Compra a Iberia") -->
+                </div>
+
+                <div class="mt-4 pt-3 border-t border-dashed">
+                    <div class="flex justify-between items-center font-bold text-lg text-gray-800">
+                        <span>TOTAL COMPROBANTES (B):</span>
+                        <span id="totalComprobantes" class="text-2xl text-blue-600">$0.00</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- III. Resumen -->
+            <section class="p-6 rounded-xl shadow-inner bg-indigo-50 border-2 border-indigo-200">
+                <h2 class="text-2xl font-extrabold text-primary mb-4 text-center">III. RESUMEN DEL ARQUEO</h2>
+                <div class="space-y-2 text-lg">
+                    <div class="flex justify-between font-semibold">
+                        <span>Fondo Fijo Asignado:</span>
+                        <span id="resumenFondo">-</span>
+                    </div>
+                    <div class="flex justify-between font-semibold">
+                        <span>Total Efectivo (A):</span>
+                        <span id="resumenEfectivo">$0.00</span>
+                    </div>
+                    <div class="flex justify-between font-semibold">
+                        <span>Total Comprobantes (B):</span>
+                        <span id="resumenComprobantes">$0.00</span>
+                    </div>
+
+                    <div class="flex justify-between font-bold pt-2 border-t border-indigo-300">
+                        <span class="text-xl">TOTAL ENCONTRADO (A + B):</span>
+                        <span id="totalEncontrado" class="text-xl">$0.00</span>
+                    </div>
+                </div>
+
+                <div class="mt-4 p-4 rounded-lg text-center" id="resultadoFinal">
+                    <!-- Mensaje resultado -->
+                </div>
+            </section>
+        </main>
+
+        <footer class="mt-8 pt-4 border-t text-sm text-gray-500">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-xs text-gray-600 mb-1">Arqueo practicado por:</label>
+                    <input id="practicadoPorInput" type="text" placeholder=" " class="input-text" />
+                </div>
+                <div>
+                    <label class="block text-xs text-gray-600 mb-1">Custodio de Caja Chica:</label>
+                    <input id="custodioInput" type="text" placeholder=" " class="input-text" />
+                </div>
+            </div>
+        </footer>
+    </div>
+
+    <!-- Area para impresión (solo se llenará con la página oficial) -->
+    <div id="printArea" class="print-only" style="display:none; max-width:800px; margin:0 auto;"></div>
+
+    <script>
+        // Estado global
+        let currentFondo = 0;           // set desde modal; 0 significa vacío/ninguno
+        const DEFAULT_FONDO = 0;
+
+        // Cantidades iniciales todas vacías (no predeterminadas)
+        const initialCashCounts = {
+            '2000': '', '1000': '', '500': '', '200': '', '100': '', '50': '', '25': '',
+            '10': '', '5': '', '1': ''
+        };
+
+        const denominaciones = [
+            { valor:2000, nombre:'$2,000' },
+            { valor:1000, nombre:'$1,000' },
+            { valor:500, nombre:'$500' },
+            { valor:200, nombre:'$200' },
+            { valor:100, nombre:'$100' },
+            { valor:50, nombre:'$50' },
+            { valor:25, nombre:'Moneda $25' },
+            { valor:10, nombre:'Moneda $10' },
+            { valor:5, nombre:'Moneda $5' },
+            { valor:1, nombre:'Moneda $1' }
+        ];
+
+        // --- Inicializa filas de efectivo (inputs vacíos) ---
+        function inicializarEfectivo() {
+            const list = document.getElementById('efectivo-list');
+            list.innerHTML = '';
+            denominaciones.forEach(den => {
+                const div = document.createElement('div');
+                div.className = 'flex items-center space-x-4';
+
+                const label = document.createElement('span');
+                label.className = 'w-1/3 font-medium text-gray-600';
+                label.textContent = `${den.nombre} x`;
+
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.min = '0';
+                input.placeholder = 'Cant.';
+                input.className = 'input-text w-1/4 text-center efectivo-cantidad';
+                input.dataset.valor = den.valor;
+                input.oninput = calcularTotal;
+                input.value = '';
+
+                const totalSpan = document.createElement('span');
+                totalSpan.className = 'w-1/3 text-right font-semibold text-gray-800 efectivo-total';
+                totalSpan.textContent = '$0.00';
+
+                div.appendChild(label);
+                div.appendChild(input);
+                div.appendChild(totalSpan);
+                list.appendChild(div);
+            });
+        }
+
+        // --- Comprobantes: inicialmente vacío ---
+        function agregarComprobante() {
+            const list = document.getElementById('comprobantes-list');
+            const div = document.createElement('div');
+            div.className = 'flex space-x-2 items-center comprobante-fila mt-2';
+
+            const inputConcepto = document.createElement('input');
+            inputConcepto.type = 'text';
+            inputConcepto.placeholder = '';
+            inputConcepto.className = 'input-text w-3/5';
+
+            const inputValor = document.createElement('input');
+            inputValor.type = 'number';
+            inputValor.step = '0.01';
+            inputValor.min = '0';
+            inputValor.placeholder = '';
+            inputValor.className = 'input-text w-2/5 text-right comprobante-valor';
+            inputValor.oninput = calcularTotal;
+            inputValor.value = '';
+
+            const btnEliminar = document.createElement('button');
+            btnEliminar.textContent = 'X';
+            btnEliminar.className = 'text-red-500 font-bold ml-2 w-10 no-print';
+            btnEliminar.onclick = function(){ eliminarFila(this); };
+
+            div.appendChild(inputConcepto);
+            div.appendChild(inputValor);
+            div.appendChild(btnEliminar);
+            list.appendChild(div);
+
+            calcularTotal();
+        }
+
+        function eliminarFila(btn) {
+            const fila = btn.closest('.comprobante-fila');
+            if (fila) fila.remove();
+            calcularTotal();
+        }
+
+        // Obtener fondo asignado (desde la variable global)
+        function getFondoAsignado() {
+            return (typeof currentFondo === 'number' && currentFondo > 0) ? currentFondo : DEFAULT_FONDO;
+        }
+
+        function displayFondo() {
+            const fondoEl = document.getElementById('fondoFijo');
+            const resumenEl = document.getElementById('resumenFondo');
+            if (currentFondo && currentFondo > 0) {
+                const txt = currentFondo.toLocaleString('es-DO', { style: 'currency', currency: 'DOP' });
+                fondoEl.textContent = txt;
+                resumenEl.textContent = txt;
+            } else {
+                fondoEl.textContent = '-';
+                resumenEl.textContent = '-';
+            }
+        }
+
+        // Actualiza fecha mostrada
+        function updateFecha() {
+            const now = new Date();
+            document.getElementById('fechaActual').textContent = now.toLocaleString('es-DO', { dateStyle:'short', timeStyle:'short' });
+        }
+
+        // Calcula totales (trata cadenas vacías como 0)
+        function calcularTotal() {
+            let totalEfectivo = 0;
+            let totalComprobantes = 0;
+
+            const efectivoInputs = document.querySelectorAll('#efectivo-list .efectivo-cantidad');
+            const totalEfectivoSpans = document.querySelectorAll('#efectivo-list .efectivo-total');
+
+            efectivoInputs.forEach((input, index) => {
+                const cantidad = parseFloat(input.value) || 0;
+                const valorDenominacion = parseFloat(input.dataset.valor) || 0;
+                const totalFila = cantidad * valorDenominacion;
+
+                if (totalEfectivoSpans[index]) {
+                    totalEfectivoSpans[index].textContent = totalFila.toLocaleString('es-DO', { style:'currency', currency:'DOP' });
+                }
+                totalEfectivo += totalFila;
+            });
+
+            document.querySelectorAll('#comprobantes-list .comprobante-valor').forEach(input => {
+                const valor = parseFloat(input.value) || 0;
+                totalComprobantes += valor;
+            });
+
+            const totalEncontrado = totalEfectivo + totalComprobantes;
+            const fondoActual = getFondoAsignado();
+            const efectivoEsperado = fondoActual - totalComprobantes;
+            const diferencia = totalEfectivo - efectivoEsperado; // >0 sobrante
+
+            // Actualiza pantalla
+            document.getElementById('totalEfectivo').textContent = totalEfectivo.toLocaleString('es-DO', { style:'currency', currency:'DOP' });
+            document.getElementById('totalComprobantes').textContent = totalComprobantes.toLocaleString('es-DO', { style:'currency', currency:'DOP' });
+
+            document.getElementById('resumenEfectivo').textContent = totalEfectivo.toLocaleString('es-DO', { style:'currency', currency:'DOP' });
+            document.getElementById('resumenComprobantes').textContent = totalComprobantes.toLocaleString('es-DO', { style:'currency', currency:'DOP' });
+            document.getElementById('totalEncontrado').textContent = totalEncontrado.toLocaleString('es-DO', { style:'currency', currency:'DOP' });
+
+            const resultadoDiv = document.getElementById('resultadoFinal');
+            let mensaje = '', estilo = '';
+
+            if (Math.abs(diferencia) < 0.009) {
+                mensaje = `¡CAJA CUADRADA! Efectivo: ${totalEfectivo.toLocaleString('es-DO',{style:'currency',currency:'DOP'})} — Esperado: ${efectivoEsperado.toLocaleString('es-DO',{style:'currency',currency:'DOP'})}`;
+                estilo = 'bg-green-100 text-green-700 border-green-300';
+            } else if (diferencia > 0) {
+                mensaje = `SOBRANTE: ${diferencia.toLocaleString('es-DO',{style:'currency',currency:'DOP'})} (Efectivo: ${totalEfectivo.toLocaleString('es-DO',{style:'currency',currency:'DOP'})} vs Esperado: ${efectivoEsperado.toLocaleString('es-DO',{style:'currency',currency:'DOP'})})`;
+                estilo = 'bg-yellow-100 text-yellow-700 border-yellow-300';
+            } else {
+                mensaje = `FALTANTE: ${Math.abs(diferencia).toLocaleString('es-DO',{style:'currency',currency:'DOP'})} (Efectivo: ${totalEfectivo.toLocaleString('es-DO',{style:'currency',currency:'DOP'})} vs Esperado: ${efectivoEsperado.toLocaleString('es-DO',{style:'currency',currency:'DOP'})})`;
+                estilo = 'bg-red-100 text-red-700 border-red-300';
+            }
+
+            resultadoDiv.className = `mt-4 p-4 rounded-lg text-center font-bold text-2xl border-2 ${estilo}`;
+            resultadoDiv.textContent = mensaje;
+
+            return {
+                totalEfectivo, totalComprobantes, totalEncontrado, efectivoEsperado, diferencia, mensaje, fondoActual
+            };
+        }
+
+        // Preparar impresión: ahora SOLO genera la "PÁGINA OFICIAL"
+        function prepararImpresion() {
+            const datos = calcularTotal();
+
+            const practicadoNombreRaw = document.getElementById('practicadoPorInput').value.trim();
+            const custodioNombreRaw = document.getElementById('custodioInput').value.trim();
+            const practicadoNombre = practicadoNombreRaw !== '' ? practicadoNombreRaw : '______________________';
+            const custodioNombre = custodioNombreRaw !== '' ? custodioNombreRaw : '______________________';
+
+            const now = new Date();
+            const fechaStr = now.toLocaleString('es-DO', { dateStyle:'short', timeStyle:'short' });
+
+            // Página oficial (solo esta se imprimirá)
+            let pageOfficial = `<div class="page"><h1>ARQUEO DE CAJA CHICA</h1>
+                <div style="display:flex;justify-content:space-between;margin-bottom:8px;">
+                    <div><strong>Fecha:</strong> ${fechaStr}</div>
+                    <div><strong>Fondo fijo asignado:</strong> ${datos.fondoActual > 0 ? datos.fondoActual.toLocaleString('es-DO',{style:'currency',currency:'DOP'}) : '______________________'}</div>
+                </div>
+                <div style="margin-top:8px;margin-bottom:8px;">
+                    <strong>Resumen:</strong>
+                    <div style="margin-top:6px;">
+                        <div style="display:flex;justify-content:space-between;margin-bottom:4px;"><div>Total Efectivo (A):</div><div>${datos.totalEfectivo.toLocaleString('es-DO',{style:'currency',currency:'DOP'})}</div></div>
+                        <div style="display:flex;justify-content:space-between;margin-bottom:4px;"><div>Total Comprobantes (B):</div><div>${datos.totalComprobantes.toLocaleString('es-DO',{style:'currency',currency:'DOP'})}</div></div>
+                        <div style="display:flex;justify-content:space-between;margin-bottom:4px;"><div>Efectivo esperado (Fondo - B):</div><div>${datos.efectivoEsperado.toLocaleString('es-DO',{style:'currency',currency:'DOP'})}</div></div>
+                        <div style="display:flex;justify-content:space-between;margin-bottom:4px;"><div>Total Encontrado (A + B):</div><div>${datos.totalEncontrado.toLocaleString('es-DO',{style:'currency',currency:'DOP'})}</div></div>
+                        <div style="display:flex;justify-content:space-between;margin-top:8px;"><div><strong>Resultado:</strong></div><div><strong>${datos.mensaje}</strong></div></div>
+                    </div>
+                </div>
+                <div style="margin-top:26px;display:flex;justify-content:space-between;">
+                    <div style="width:48%;text-align:center;">
+                        <div style="height:90px;border-bottom:1px dotted #111;"></div>
+                        <div style="margin-top:6px;"><strong>${practicadoNombre}</strong></div>
+                        <div>Firma (Practicado por)</div>
+                    </div>
+                    <div style="width:48%;text-align:center;">
+                        <div style="height:90px;border-bottom:1px dotted #111;"></div>
+                        <div style="margin-top:6px;"><strong>${custodioNombre}</strong></div>
+                        <div>Firma (Custodio de Caja Chica)</div>
+                    </div>
+                </div>
+                <div style="margin-top:18px;"><small>Observaciones: _________________________________________________</small></div>
+            </div>`;
+
+            const printArea = document.getElementById('printArea');
+            // dejamos SOLO la página oficial
+            printArea.innerHTML = pageOfficial;
+            printArea.style.display = 'block';
+
+            // Forzar impresión (solo mostrará #printArea por el CSS de @media print)
+            window.print();
+
+            // ocultar el area de impresión otra vez al volver
+            printArea.style.display = 'none';
+        }
+
+        // Inicia app: si aplicar=true, toma valor del modal; si false, abre app sin fondo
+        function startApp(aplicar) {
+            const welcome = document.getElementById('welcomeScreen');
+            const app = document.getElementById('appContent');
+
+            if (aplicar) {
+                const raw = parseFloat(document.getElementById('welcomeFondoInput').value);
+                currentFondo = isNaN(raw) ? 0 : raw;
+            } else {
+                currentFondo = 0; // sin fondo definido
+            }
+
+            welcome.style.display = 'none';
+            app.style.display = 'block';
+
+            // Inicializar
+            inicializarEfectivo();
+            displayFondo();
+            updateFecha();
+            calcularTotal();
+        }
+
+        // Inicializar al cargar (muestra modal)
+        window.onload = () => {
+            document.getElementById('appContent').style.display = 'none';
+            // modal visible por defecto; welcome input está vacío por defecto
+        };
+    </script>
+</body>
+</html>
